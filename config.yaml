@@ -1,0 +1,67 @@
+io:
+  input_formats: ["images", "pdf", "cbz"]
+  sorting_rules: "natural_numeric"
+  deskew: false
+  denoise: false
+  contrast_stretch: false
+  max_dim_px: 0
+
+panel_segmentation:
+  mode: "webtoon_whitespace"  # manga_cv | webtoon_whitespace | yolo_detector
+  reading_direction: "TTB"  # TTB | LTR | RTL
+  webtoon_stitch_max_height_px: 7000
+  webtoon_stitch_scan_step_px: 10
+  webtoon_stitch_sensitivity: 0.97
+  webtoon_stitch_ignore_margin_px: 20
+  yolo_model_path: null
+  yolo_conf_threshold: 0.25
+
+shots:
+  unit: "pages"  # panels | pages
+  script_context_n: 1  # how many previous narrations to provide to the writer
+  second_pass: false  # enable a refinement pass after first draft scripts
+  second_pass_next_n: 0  # how many *next* narrations to include during the 2nd pass
+  mix_mode: true  # allow passing a 4-number mode mix via --mode (literal, recap, kid, funny)
+  mix_seed: ""  # optional: tweak deterministic mode selection
+
+text_detection:
+  mode: "none"  # comic_text_detector | paddleocr | none
+
+ocr:
+  engine: "tesseract"  # paddleocr | tesseract | manga_ocr
+  languages: ["eng"]
+
+vision_llm:
+  provider: "openai"  # ollama | openai | gemini
+  model: "mistralai/devstral-small-2-2512"
+  max_tokens: 10000
+  base_url: "http://localhost:1238/v1"
+
+text_llm:
+  provider: "openai"
+  model: "mistralai/devstral-small-2-2512"
+  max_tokens: 10000
+  base_url: "http://localhost:1238/v1"
+
+tts:
+  engine: "edge_tts"  # edge_tts | kokoro | piper | indextts2 | elevenlabs | openai
+  voice_id: "en-US-GuyNeural"
+  sample_rate_hz: 48000
+
+render:
+  fps: 30
+  resolution: [1080, 1920]
+  aspect_ratio: "9:16"
+  transitions: "none"
+  pause_ms: 250
+  video_source: "shots"  # shots | pages (pages shows full page images in the MP4)
+  zoompan:
+    enabled: false
+    zoom_start: 1.0
+    zoom_end: 1.0
+    pan: false
+
+storage:
+  output_dir: "output"
+  sqlite_path: "state.db"
+  cache_dir: ".cache"

@@ -1,0 +1,54 @@
+[project]
+name = "private-manga-narrator"
+version = "0.1.0"
+description = "Local-first manga/manhwa narration pipeline."
+requires-python = ">=3.11"
+dependencies = [
+  "typer>=0.12",
+  "rich>=13.7",
+  "pydantic>=2.7",
+  "PyYAML>=6.0",
+  "Pillow>=10.0",
+  "numpy>=1.26",
+  "requests>=2.32",
+  "edge-tts>=6.1.10",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+pdf = [
+  "pymupdf>=1.24",
+]
+cv = [
+  "opencv-python>=4.9",
+]
+yolo = [
+  "ultralytics>=8.2",
+]
+paddle = [
+  "paddleocr>=2.7",
+]
+tesseract = [
+  "pytesseract>=0.3.10",
+]
+manga = [
+  "manga-ocr>=0.1.11",
+]
+ui = [
+  "streamlit>=1.36",
+]
+
+[project.scripts]
+pmn = "private_manga_narrator.cli:app"
+
+[build-system]
+requires = ["hatchling>=1.24"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/private_manga_narrator"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
