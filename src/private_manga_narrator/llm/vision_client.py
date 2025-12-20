@@ -63,45 +63,75 @@ class VisionClient:
         prompt = _vision_prompt(req.series_memory, req.context, req.ocr_text)
         image_url = _data_url(req.image_path)
         base = self.cfg.base_url.rstrip("/") if self.cfg.base_url else "https://api.openai.com/v1"
-        url = base + "/chat/completions"
+        is_local = _is_local_base_url(base)
+        url = (base + "/chat/completions") if is_local else (base + "/responses")
         response_format: dict[str, Any]
-        if _is_local_base_url(base):
-            # LM Studio (OpenAI-compatible) expects response_format.type to be "json_schema" or "text".
-            response_format = {"type": "json_schema", "json_schema": _VISION_JSON_SCHEMA}
-        else:
-            response_format = {"type": "json_object"}
-        body = {
-            "model": self.cfg.model,
-            "messages": [
-                {"role": "system", "content": "Return ONLY valid JSON."},
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "text", "text": prompt},
-                        {"type": "image_url", "image_url": {"url": image_url}},
-                    ],
-                },
-            ],
-            "max_tokens": int(self.cfg.max_tokens),
-            "response_format": response_format,
-        }
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-
-        last_err: Exception | None = None
-        for attempt in range(1, 4):
-            retry_body = body
-            if attempt > 1:
-                retry_body = dict(body)
-                retry_body["messages"] = [
+        # Prefer JSON Schema everywhere to reduce invalid JSON and enforce fields.
+        response_format = {"type": "json_schema", "json_schema": _VISION_JSON_SCHEMA}
+        if is_local:
+            body: dict[str, Any] = {
+                "model": self.cfg.model,
+                "messages": [
                     {"role": "system", "content": "Return ONLY valid JSON."},
                     {
                         "role": "user",
                         "content": [
-                            {"type": "text", "text": prompt + "\n\nIMPORTANT: Output MUST be valid JSON only."},
+                            {"type": "text", "text": prompt},
                             {"type": "image_url", "image_url": {"url": image_url}},
                         ],
                     },
-                ]
+                ],
+                "max_tokens": int(self.cfg.max_tokens),
+                "response_format": response_format,
+            }
+        else:
+            body = {
+                "model": self.cfg.model,
+                "input": [
+                    {"role": "system", "content": "Return ONLY valid JSON."},
+                    {
+                        "role": "user",
+                        "content": [
+                            {"type": "input_text", "text": prompt},
+                            {"type": "input_image", "image_url": image_url},
+                        ],
+                    },
+                ],
+                "max_output_tokens": int(self.cfg.max_tokens),
+                "text": {"format": _to_responses_text_format(response_format)},
+            }
+            if str(getattr(self.cfg, "reasoning_effort", "") or "").strip():
+                body["reasoning"] = {"effort": str(self.cfg.reasoning_effort).strip()}
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+
+        last_err: Exception | None = None
+        for attempt in range(1, 7):
+            retry_body = body
+            if attempt > 1:
+                if is_local:
+                    retry_body = dict(body)
+                    retry_body["messages"] = [
+                        {"role": "system", "content": "Return ONLY valid JSON."},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "text", "text": prompt + "\n\nIMPORTANT: Output MUST be valid JSON only."},
+                                {"type": "image_url", "image_url": {"url": image_url}},
+                            ],
+                        },
+                    ]
+                else:
+                    retry_body = dict(body)
+                    retry_body["input"] = [
+                        {"role": "system", "content": "Return ONLY valid JSON."},
+                        {
+                            "role": "user",
+                            "content": [
+                                {"type": "input_text", "text": prompt + "\n\nIMPORTANT: Output MUST be valid JSON only."},
+                                {"type": "input_image", "image_url": image_url},
+                            ],
+                        },
+                    ]
             try:
                 resp = requests.post(
                     url,
@@ -111,11 +141,20 @@ class VisionClient:
                 )
                 _raise_for_status_with_body(resp)
                 data = resp.json()
-                content = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                if is_local:
+                    content = (((data.get("choices") or [{}])[0]).get("message") or {}).get("content") or ""
+                else:
+                    content = _responses_output_text(data)
                 return _loads_json_relaxed(content)
+            except _HTTPStatusError as e:
+                last_err = e
+                if _should_retry_status(e.status_code):
+                    time.sleep(_retry_sleep_s(attempt, e.headers))
+                    continue
+                raise
             except (requests.RequestException, ValueError, json.JSONDecodeError) as e:
                 last_err = e
-                time.sleep(0.4 * attempt)
+                time.sleep(_retry_sleep_s(attempt, None))
 
         raise RuntimeError(f"Vision LLM did not return valid JSON after retries: {last_err}") from last_err
 
@@ -165,15 +204,41 @@ def _is_local_base_url(base_url: str) -> bool:
     return base_url.startswith("http://localhost") or base_url.startswith("http://127.0.0.1")
 
 
+class _HTTPStatusError(RuntimeError):
+    def __init__(self, status_code: int, url: str, body: str, headers: dict[str, str]):
+        self.status_code = int(status_code)
+        self.url = str(url)
+        self.body = str(body or "")
+        self.headers = dict(headers or {})
+        msg = f"{self.status_code} Server Error for url: {self.url}"
+        if self.body.strip():
+            msg += f"\nResponse body:\n{self.body.strip()}"
+        super().__init__(msg)
+
+
 def _raise_for_status_with_body(resp: Response) -> None:
-    try:
-        resp.raise_for_status()
-    except requests.HTTPError as e:
-        body = (resp.text or "").strip()
-        msg = f"{e}"
-        if body:
-            msg += f"\nResponse body:\n{body}"
-        raise RuntimeError(msg) from e
+    if 200 <= int(resp.status_code) < 300:
+        return
+    body = (resp.text or "").strip()
+    headers = {k: v for k, v in (resp.headers or {}).items()}
+    raise _HTTPStatusError(int(resp.status_code), str(resp.url), body, headers)
+
+
+def _should_retry_status(status_code: int) -> bool:
+    code = int(status_code)
+    return code in (408, 409, 425, 429) or code >= 500
+
+
+def _retry_sleep_s(attempt: int, headers: dict[str, str] | None) -> float:
+    if headers:
+        ra = headers.get("retry-after") or headers.get("Retry-After")
+        if ra:
+            try:
+                return float(ra)
+            except ValueError:
+                pass
+    # Exponential backoff (capped) with a small base delay.
+    return min(30.0, 1.0 * (2 ** max(0, int(attempt) - 1)))
 
 
 def _loads_json_relaxed(text: str) -> dict[str, Any]:
@@ -192,6 +257,54 @@ def _loads_json_relaxed(text: str) -> dict[str, Any]:
     raise ValueError("Model did not return valid JSON.")
 
 
+def _responses_output_text(payload: dict[str, Any]) -> str:
+    direct = payload.get("output_text")
+    if isinstance(direct, str) and direct.strip():
+        return direct
+
+    out = payload.get("output")
+    if isinstance(out, list):
+        parts: list[str] = []
+        for item in out:
+            if not isinstance(item, dict):
+                continue
+            content = item.get("content")
+            if not isinstance(content, list):
+                continue
+            for c in content:
+                if not isinstance(c, dict):
+                    continue
+                if c.get("type") == "output_text" and isinstance(c.get("text"), str):
+                    parts.append(c["text"])
+        if parts:
+            return "\n".join(parts)
+
+    raise ValueError("Responses API did not contain output text.")
+
+
+def _to_responses_text_format(response_format: dict[str, Any]) -> dict[str, Any]:
+    """
+    Convert Chat Completions-style response_format to Responses API text.format.
+    """
+    typ = str((response_format or {}).get("type") or "").strip()
+    if typ == "json_schema":
+        js = response_format.get("json_schema")
+        if not isinstance(js, dict):
+            raise ValueError("response_format.json_schema must be an object")
+        name = js.get("name")
+        schema = js.get("schema")
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("response_format.json_schema.name must be a non-empty string")
+        if not isinstance(schema, dict):
+            raise ValueError("response_format.json_schema.schema must be an object")
+        return {"type": "json_schema", "name": name, "schema": schema}
+    if typ == "json_object":
+        return {"type": "json_object"}
+    if typ:
+        return {"type": typ}
+    return {"type": "text"}
+
+
 _VISION_JSON_SCHEMA: dict[str, Any] = {
     "name": "panel_vision_summary",
     "schema": {
@@ -206,8 +319,10 @@ _VISION_JSON_SCHEMA: dict[str, Any] = {
                     "properties": {
                         "name": {"type": "string"},
                         "visual_notes": {"type": "string"},
+                        "confidence": {"type": "number"},
+                        "matched_seed": {"type": "boolean"},
                     },
-                    "required": ["name", "visual_notes"],
+                    "required": ["name", "visual_notes", "confidence", "matched_seed"],
                 },
             },
             "scene": {"type": "string"},
@@ -243,7 +358,7 @@ def _vision_prompt(
     series_memory: dict[str, Any], recent_summaries: list[dict[str, Any]], ocr_text: str | None
 ) -> str:
     schema = {
-        "characters_seen": [{"name": "unknown_1", "visual_notes": "..."}],
+        "characters_seen": [{"name": "unknown_1", "visual_notes": "...", "confidence": 0.0, "matched_seed": False}],
         "scene": "1-2 sentence factual description",
         "actions": ["..."],
         "emotions": [{"character": "...", "emotion": "..."}],
@@ -258,7 +373,10 @@ def _vision_prompt(
         "- Do not invent dialogue.\n"
         "- Be factual: describe what is clearly visible.\n"
         "- Keep scene <= 2 sentences.\n"
-        "- If character identity is unknown, name as \"unknown_1\", \"unknown_2\".\n\n"
+        "- If SERIES_MEMORY_JSON.characters includes known characters with visual_identity, try to match them.\n"
+        "- Use the exact character name when confidence >= 0.70 and set matched_seed=true.\n"
+        "- If identity is unknown or confidence < 0.70, name as \"unknown_1\", \"unknown_2\" and matched_seed=false.\n"
+        "- confidence must be a number from 0.0 to 1.0.\n\n"
         f"SERIES_MEMORY_JSON:\n{json.dumps(series_memory, ensure_ascii=False)}\n\n"
         f"RECENT_PANEL_SUMMARIES_JSON:\n{json.dumps(recent_summaries, ensure_ascii=False)}\n\n"
         f"OCR_TEXT (may be empty):\n{ocr_text or ''}\n"

@@ -11,4 +11,5 @@ def test_load_config_defaults(tmp_path: Path) -> None:
     cfg = load_config(cfg_path)
     assert cfg.storage.sqlite_path.name == "state.db"
     assert cfg.panel_segmentation.reading_direction in {"TTB", "LTR", "RTL"}
-
+    assert cfg.shots.refine_story is False
+    assert cfg.shots.refine_story_batch_size == 8

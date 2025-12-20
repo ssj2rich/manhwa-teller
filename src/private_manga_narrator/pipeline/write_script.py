@@ -10,6 +10,7 @@ from private_manga_narrator.llm.script_writer import ScriptInput, write_panel_sc
 from private_manga_narrator.llm.text_client import TextClient
 from private_manga_narrator.memory.series_memory import load_memory
 from private_manga_narrator.modes import SCRIPT_MODES, ScriptMode as ScriptModeLiteral, choose_script_mode, parse_mix_mode
+from private_manga_narrator.pipeline.refine_story import refine_chapter_story
 
 
 def write_chapter_script(
@@ -56,13 +57,16 @@ def write_chapter_script(
             try:
                 payload = json.loads(out_path.read_text(encoding="utf-8"))
                 narration = str(payload.get("narration") or "").strip()
+                # Keep the DB in sync with existing script files so TTS can run without --force.
+                db.execute("UPDATE shots SET narration=?, status=? WHERE shot_id=?;", (narration, "scripted", shot_id))
+                # If the file already had the desired narration, keep going without re-writing.
+                n += 1
                 if narration and context_n:
                     recent_narrations.append(narration)
                     recent_narrations = recent_narrations[-context_n:]
+                continue
             except Exception:
                 pass
-            n += 1
-            continue
 
         chosen_mode: ScriptModeLiteral
         if mix_weights is not None:
@@ -120,6 +124,9 @@ def write_chapter_script(
             prev_n=context_n,
             next_n=next_n,
         )
+
+    if bool(getattr(cfg, "shots").refine_story):
+        refine_chapter_story(db, cfg, chapter_id=chapter_id, force=force, client=client)
 
     return n
 

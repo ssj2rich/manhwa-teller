@@ -2,11 +2,22 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Iterable
 
 from private_manga_narrator.config import AppConfig
 from private_manga_narrator.console import get_console
 from private_manga_narrator.db import Database
 from private_manga_narrator.render.video_ffmpeg import render_static_video_ffmpeg
+
+
+def _latest_mtime(paths: Iterable[Path]) -> float:
+    latest = 0.0
+    for p in paths:
+        try:
+            latest = max(latest, float(p.stat().st_mtime))
+        except Exception:
+            continue
+    return latest
 
 
 def render_chapter_video(
@@ -27,11 +38,16 @@ def render_chapter_video(
     audio_wav = final_dir / f"{chapter_id}.wav"
     srt_path = final_dir / f"{chapter_id}.srt"
     out_mp4 = final_dir / f"{chapter_id}.mp4"
-    if out_mp4.exists() and not force:
-        get_console().print(f"[skip] render-video: {out_mp4.name}")
-        return out_mp4
     if not audio_wav.exists():
         raise ValueError(f"Missing chapter wav: {audio_wav}. Run render-audio first.")
+
+    if out_mp4.exists() and not force:
+        deps = [audio_wav]
+        if srt_path.exists():
+            deps.append(srt_path)
+        if float(out_mp4.stat().st_mtime) >= _latest_mtime(deps):
+            get_console().print(f"[skip] render-video: {out_mp4.name}")
+            return out_mp4
 
     def _page_index(extra_json: object) -> int | None:
         try:

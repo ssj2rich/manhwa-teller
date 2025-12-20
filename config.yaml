@@ -21,6 +21,8 @@ shots:
   script_context_n: 1  # how many previous narrations to provide to the writer
   second_pass: false  # enable a refinement pass after first draft scripts
   second_pass_next_n: 0  # how many *next* narrations to include during the 2nd pass
+  refine_story: true  # rewrite scripts into a more cohesive story (post-pass)
+  refine_story_batch_size: 8  # how many script JSONs to refine per LLM call
   mix_mode: true  # allow passing a 4-number mode mix via --mode (literal, recap, kid, funny)
   mix_seed: ""  # optional: tweak deterministic mode selection
 
@@ -33,20 +35,24 @@ ocr:
 
 vision_llm:
   provider: "openai"  # ollama | openai | gemini
-  model: "mistralai/devstral-small-2-2512"
+  model: "gpt-5-mini"
   max_tokens: 10000
-  base_url: "http://localhost:1238/v1"
+  base_url: ""  # empty = use OpenAI default https://api.openai.com/v1
+  reasoning_effort: "minimal"
 
 text_llm:
   provider: "openai"
-  model: "mistralai/devstral-small-2-2512"
+  model: "gpt-5-mini"
   max_tokens: 10000
-  base_url: "http://localhost:1238/v1"
+  base_url: ""  # empty = use OpenAI default https://api.openai.com/v1
+  reasoning_effort: "minimal"
 
 tts:
-  engine: "edge_tts"  # edge_tts | kokoro | piper | indextts2 | elevenlabs | openai
-  voice_id: "en-US-GuyNeural"
-  sample_rate_hz: 48000
+  engine: "openai"  # edge_tts | kokoro | piper | indextts2 | elevenlabs | openai
+  model: "gpt-4o-mini-tts-2025-12-15"
+  voice_id: "echo"
+  speed: 1.0
+  sample_rate_hz: 24000
 
 render:
   fps: 30

@@ -36,6 +36,8 @@ class ShotsConfig(BaseModel):
     script_context_n: int = 3
     second_pass: bool = False
     second_pass_next_n: int = 0
+    refine_story: bool = False
+    refine_story_batch_size: int = 8
     mix_mode: bool = False
     mix_seed: str = ""
 
@@ -54,11 +56,16 @@ class LLMConfig(BaseModel):
     model: str = "qwen2.5"
     max_tokens: int = 1024
     base_url: str = "http://localhost:11434"
+    # For OpenAI reasoning-capable models (when supported by the API).
+    # Examples: "minimal", "low", "medium", "high"
+    reasoning_effort: str = ""
 
 
 class TTSConfig(BaseModel):
     engine: Literal["edge_tts", "kokoro", "piper", "indextts2", "elevenlabs", "openai"] = "edge_tts"
     voice_id: str = "default"
+    model: str = "gpt-4o-mini-tts"
+    speed: float = 1.0
     sample_rate_hz: int = 48_000
 
 

@@ -13,7 +13,9 @@ from private_manga_narrator.pipeline.detect_text import detect_chapter_text_regi
 from private_manga_narrator.pipeline.run_ocr import ocr_chapter
 from private_manga_narrator.memory.series_memory import export_cast_csv, import_cast_csv
 from private_manga_narrator.pipeline.analyze_vision import analyze_chapter_vision
+from private_manga_narrator.pipeline.seed_characters import seed_characters_from_anime_planet
 from private_manga_narrator.pipeline.write_script import write_chapter_script
+from private_manga_narrator.pipeline.refine_story import refine_chapter_story
 from private_manga_narrator.pipeline.run_tts import tts_chapter
 from private_manga_narrator.pipeline.render_audio import render_chapter_audio
 from private_manga_narrator.pipeline.render_video import render_chapter_video
@@ -92,10 +94,42 @@ def ocr(
 def analyze(
     chapter_id: str,
     force: bool = False,
+    character_url: str | None = typer.Option(None, "--character-url", "--url"),
+    character_limit: int = typer.Option(0, "--character-limit", help="Optional: only seed first N characters (0 = all)."),
     config: Path = typer.Option(Path("config.yaml"), "--config", exists=True),
 ) -> None:
     db, cfg = _init(config)
+    if character_url:
+        out = seed_characters_from_anime_planet(
+            db,
+            cfg,
+            chapter_id=chapter_id,
+            url=character_url,
+            force=force,
+            limit=(None if int(character_limit) <= 0 else int(character_limit)),
+        )
+        get_console().print(f" seed-characters: {out}")
     analyze_chapter_vision(db, cfg, chapter_id=chapter_id, force=force)
+
+
+@app.command("seed-characters")
+def seed_characters(
+    chapter_id: str,
+    character_url: str = typer.Option(..., "--character-url", "--url"),
+    limit: int = typer.Option(0, "--limit", help="Optional: only seed first N characters (0 = all)."),
+    force: bool = False,
+    config: Path = typer.Option(Path("config.yaml"), "--config", exists=True),
+) -> None:
+    db, cfg = _init(config)
+    out = seed_characters_from_anime_planet(
+        db,
+        cfg,
+        chapter_id=chapter_id,
+        url=character_url,
+        force=force,
+        limit=(None if int(limit) <= 0 else int(limit)),
+    )
+    get_console().print(f"[ok] seeded characters -> {out}")
 
 
 @app.command("export-cast")
@@ -139,6 +173,16 @@ def write_script(
     write_chapter_script(db, cfg, chapter_id=chapter_id, mode=mode, ssml=ssml, force=force)
 
 
+@app.command("refine-story")
+def refine_story(
+    chapter_id: str,
+    force: bool = False,
+    config: Path = typer.Option(Path("config.yaml"), "--config", exists=True),
+) -> None:
+    db, cfg = _init(config)
+    refine_chapter_story(db, cfg, chapter_id=chapter_id, force=force)
+
+
 @app.command()
 def tts(
     chapter_id: str,
@@ -176,6 +220,8 @@ def run_all(
     mode: str = typer.Option("recap_storyteller", "--mode"),
     ssml: bool = False,
     burn_subs: bool = False,
+    character_url: str | None = typer.Option(None, "--character-url", "--url"),
+    character_limit: int = typer.Option(0, "--character-limit", help="Optional: only seed first N characters (0 = all)."),
     force: bool = False,
     config: Path = typer.Option(Path("config.yaml"), "--config", exists=True),
 ) -> None:
@@ -187,6 +233,16 @@ def run_all(
             f"--mode must be one of: {', '.join(sorted(allowed))}"
             + (" (or a 4-number mix like \"[70,20,0,10]\" when shots.mix_mode=true)" if bool(getattr(cfg, "shots").mix_mode) else "")
         )
+    if character_url:
+        out = seed_characters_from_anime_planet(
+            db,
+            cfg,
+            chapter_id=chapter_id,
+            url=character_url,
+            force=force,
+            limit=(None if int(character_limit) <= 0 else int(character_limit)),
+        )
+        get_console().print(f" seed-characters: {out}")
     segment_chapter_panels(db, cfg, chapter_id=chapter_id, force=force)
     detect_chapter_text_regions(db, cfg, chapter_id=chapter_id, force=force)
     ocr_chapter(db, cfg, chapter_id=chapter_id, force=force)

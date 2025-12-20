@@ -52,12 +52,17 @@ class OpenAIAdapter(TTSEngineAdapter):
             raise RuntimeError("OPENAI_API_KEY is required for tts.engine=openai.")
         out_wav.parent.mkdir(parents=True, exist_ok=True)
         url = "https://api.openai.com/v1/audio/speech"
+        # OpenAI TTS expects the response_format field for audio output; using the old
+        # "format" key yields MP3, which breaks downstream WAV handling.
         body = {
-            "model": "gpt-4o-mini-tts",
+            "model": cfg.model or "gpt-4o-mini-tts",
             "voice": voice_id or "alloy",
             "input": text,
-            "format": "wav",
+            "response_format": "wav",
         }
+        spd = getattr(cfg, "speed", 1.0)
+        if spd and float(spd) != 1.0:
+            body["speed"] = float(spd)
         resp = requests.post(url, headers={"Authorization": f"Bearer {api_key}"}, json=body, timeout=120)
         resp.raise_for_status()
         out_wav.write_bytes(resp.content)
